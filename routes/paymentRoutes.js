@@ -438,6 +438,7 @@ ${
 Thank you,
 Hostel Management System`,
             });
+             console.log("Mock payment confirmation email accepted by Brevo");
           } catch (emailError) {
             console.error(
               "Mock payment confirmation email failed:",
