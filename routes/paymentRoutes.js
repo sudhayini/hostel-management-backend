@@ -396,6 +396,61 @@ router.post(
 
       await bill.save();
 
+            // Send payment confirmation notification and email.
+      try {
+        const residentUser = await User.findOne({
+          email: resident.email,
+          role: "resident",
+        });
+
+        if (residentUser) {
+          try {
+            await Notification.create({
+              userId: residentUser._id,
+              message: `Your mock payment of ₹${paymentAmount.toFixed(2)} was successful.`,
+              type: "General",
+            });
+          } catch (notificationError) {
+            console.error(
+              "Mock payment notification failed:",
+              notificationError.message
+            );
+          }
+        }
+
+        if (resident.email) {
+          try {
+            await sendEmail({
+              to: resident.email,
+              subject: "Hostel Management System - Payment Confirmation",
+              text: `Hello ${resident.name},
+
+Your payment has been recorded successfully.
+
+Amount Paid: ₹${paymentAmount.toFixed(2)}
+Payment Method: Mock Payment
+Payment Date: ${new Date().toLocaleDateString()}
+${
+  installment
+    ? `Installment: ${installment.installmentNumber}\n`
+    : ""
+}
+Thank you,
+Hostel Management System`,
+            });
+          } catch (emailError) {
+            console.error(
+              "Mock payment confirmation email failed:",
+              emailError.message
+            );
+          }
+        }
+      } catch (followUpError) {
+        console.error(
+          "Mock payment follow-up error:",
+          followUpError.message
+        );
+      }
       // Send notifications and email without failing the payment
       // if a notification/email service is temporarily unavailable.
       try {
