@@ -581,6 +581,7 @@ Hostel Management System`,
 // POST /api/payments/mock-checkout
 // Resident-only simulated payment. No real money is processed.
 router.post("/mock-checkout", authMiddleware, async (req, res) => {
+  console.log("Mock checkout route called");
   const rawKey = req.body?.idempotencyKey;
   const idempotencyKey =
     typeof rawKey === "string" ? rawKey.trim() : "";
