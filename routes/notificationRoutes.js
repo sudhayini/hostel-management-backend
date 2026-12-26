@@ -1,10 +1,10 @@
-
 const express = require("express");
 const Notification = require("../models/notification");
 const authMiddleware = require("../middleware/authmiddleware");
 const { sendSMS } = require("../services/smsService");
 const Resident = require("../models/Resident");
 const User = require("../models/user");
+
 const router = express.Router();
 
 const allowedTypes = [
@@ -48,11 +48,11 @@ router.post("/", authMiddleware, async (req, res) => {
 });
 
 // Fetch notifications.
-// Residents see only their own notifications.
-// Admin/staff see all notifications.
 router.get("/", authMiddleware, async (req, res) => {
   try {
-    const isStaffOrAdmin = ["admin", "staff"].includes(req.user.role);
+    const isStaffOrAdmin = ["admin", "staff"].includes(
+      req.user.role
+    );
 
     const notifications = await Notification.find(
       isStaffOrAdmin ? {} : { userId: req.user.id }
@@ -118,10 +118,6 @@ router.post("/send-in-app", authMiddleware, async (req, res) => {
       });
     }
 
-    const residentEmails = residents.map((resident) =>
-      resident.email.trim().toLowerCase()
-    );
-
     const users = await User.find({
       role: "resident",
     });
@@ -166,13 +162,11 @@ router.post("/send-in-app", authMiddleware, async (req, res) => {
       await Notification.insertMany(notificationDocs);
     }
 
-    const inAppSaved = notificationDocs.length;
-
     return res.status(201).json({
-      message: `In-app notifications saved for ${inAppSaved} resident(s).`,
+      message: `In-app notifications saved for ${notificationDocs.length} resident(s).`,
       summary: {
         totalResidents: residents.length,
-        inAppSaved,
+        inAppSaved: notificationDocs.length,
       },
       results,
     });
@@ -186,7 +180,6 @@ router.post("/send-in-app", authMiddleware, async (req, res) => {
 });
 
 // Send SMS to one resident or all residents.
-// Only admin and staff may use this endpoint.
 router.post("/send-sms", authMiddleware, async (req, res) => {
   try {
     if (!["admin", "staff"].includes(req.user.role)) {
@@ -241,57 +234,38 @@ router.post("/send-sms", authMiddleware, async (req, res) => {
     const results = [];
 
     for (const resident of residents) {
+      if (!resident.phone) {
+        results.push({
+          resident: resident.name,
+          inAppSaved: false,
+          smsSubmitted: false,
+          smsStatus: null,
+          smsSid: null,
+          smsError: "Resident phone number is missing",
+        });
+        continue;
+      }
+
       try {
-        if (!resident.phone) {
-          results.push({
-            resident: resident.name,
-            inAppSaved: false,
-            smsSubmitted: false,
-            smsStatus: null,
-            smsSid: null,
-            smsError: "Resident phone number is missing",
-          });
-
-          continue;
-        }
-
-        let smsSubmitted = false;
-        let smsStatus = null;
-        let smsSid = null;
-        let smsError = null;
-
-        try {
-          const smsResult = await sendSMS(
-            resident.phone,
-            message.trim()
-          );
-
-          smsSubmitted = true;
-          smsStatus = smsResult.status;
-          smsSid = smsResult.sid;
-        } catch (error) {
-          smsError = error.message;
-
-          console.error(
-            `SMS failed for resident ${resident.name}:`,
-            error.message,
-            "Twilio code:",
-            error.code
-          );
-        }
+        const smsResult = await sendSMS(
+          resident.phone,
+          message.trim()
+        );
 
         results.push({
           resident: resident.name,
           inAppSaved: false,
-          smsSubmitted,
-          smsStatus,
-          smsSid,
-          smsError,
+          smsSubmitted: true,
+          smsStatus: smsResult.status,
+          smsSid: smsResult.sid,
+          smsError: null,
         });
-      } catch (residentError) {
+      } catch (error) {
         console.error(
-          `SMS processing failed for ${resident.name}:`,
-          residentError.message
+          `SMS failed for resident ${resident.name}:`,
+          error.message,
+          "Twilio code:",
+          error.code
         );
 
         results.push({
@@ -300,7 +274,7 @@ router.post("/send-sms", authMiddleware, async (req, res) => {
           smsSubmitted: false,
           smsStatus: null,
           smsSid: null,
-          smsError: residentError.message,
+          smsError: error.message,
         });
       }
     }
@@ -309,9 +283,7 @@ router.post("/send-sms", authMiddleware, async (req, res) => {
       (item) => item.smsSubmitted
     ).length;
 
-    const smsFailed = results.filter(
-      (item) => !item.smsSubmitted
-    ).length;
+    const smsFailed = results.length - smsSubmitted;
 
     return res.status(201).json({
       message: `SMS submitted for ${smsSubmitted} resident(s). Failed for ${smsFailed} resident(s).`,
@@ -335,11 +307,19 @@ router.post("/send-sms", authMiddleware, async (req, res) => {
 // Mark a notification as read.
 router.put("/:id/read", authMiddleware, async (req, res) => {
   try {
+    const isStaffOrAdmin = ["admin", "staff"].includes(
+      req.user.role
+    );
+
+    const filter = isStaffOrAdmin
+      ? { _id: req.params.id }
+      : {
+          _id: req.params.id,
+          userId: req.user.id,
+        };
+
     const notification = await Notification.findOneAndUpdate(
-      {
-        _id: req.params.id,
-        userId: req.user.id,
-      },
+      filter,
       { isRead: true },
       { new: true }
     );
@@ -360,13 +340,23 @@ router.put("/:id/read", authMiddleware, async (req, res) => {
   }
 });
 
-// Delete a notification belonging to the logged-in user.
+// Delete a notification.
 router.delete("/:id", authMiddleware, async (req, res) => {
   try {
-    const notification = await Notification.findOneAndDelete({
-      _id: req.params.id,
-      userId: req.user.id,
-    });
+    const isStaffOrAdmin = ["admin", "staff"].includes(
+      req.user.role
+    );
+
+    const filter = isStaffOrAdmin
+      ? { _id: req.params.id }
+      : {
+          _id: req.params.id,
+          userId: req.user.id,
+        };
+
+    const notification = await Notification.findOneAndDelete(
+      filter
+    );
 
     if (!notification) {
       return res.status(404).json({
